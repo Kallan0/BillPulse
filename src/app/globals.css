@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-canvas-bg: #FAFAFA;
+  --color-surface-white: #FFFFFF;
+  --color-surface-bright: #f9f9ff;
+  --color-surface-container-low: #f0f3ff;
+  --color-surface-container: #e7eefe;
+  --color-surface-container-high: #e2e8f8;
+  --color-surface-container-highest: #dce2f3;
+  --color-on-surface: #151c27;
+  --color-on-surface-variant: #45464c;
+  --color-outline: #76777d;
+  --color-outline-variant: #c6c6cd;
+  --color-border-subtle: #E5E7EB;
+  --color-primary: #000000;
+  --color-on-primary: #ffffff;
+  --color-primary-container: #141b2b;
+  --color-secondary: #006c4a;
+  --color-on-secondary: #ffffff;
+  --color-secondary-container: #82f5c1;
+  --color-on-secondary-container: #00714e;
+  --color-secondary-fixed: #85f8c4;
+  --color-brand-navy: #041B29;
+  --color-warm-amber: #F3B545;
+  --color-warm-paper: #F7F5F0;
+  --color-error: #ba1a1a;
+
+  --font-sans: var(--font-hanken-grotesk), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #FAFAFA;
+    color: #151c27;
+  }
+}
+
+.font-tabular {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.fintech-bg {
+  background-color: #FAFAFA;
+  background-image:
+    radial-gradient(at 15% 15%, rgba(16, 185, 129, 0.045) 0px, transparent 50%),
+    radial-gradient(at 85% 20%, rgba(15, 23, 42, 0.035) 0px, transparent 50%),
+    radial-gradient(at 50% 85%, rgba(16, 185, 129, 0.03) 0px, transparent 55%);
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}
