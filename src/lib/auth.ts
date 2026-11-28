@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { createClient } from "@supabase/supabase-js";
+import { supabaseAdmin } from "./supabase";
 
 export const SESSION_COOKIE_NAME = "billpulse_session";
 const USERS_FILE = path.join(process.cwd(), ".billpulse-users.json");
@@ -17,8 +17,13 @@ export interface AuthUser {
   created_at: string;
 }
 
-interface StoredUser extends AuthUser {
+interface StoredUser {
+  id: string;
+  email: string;
+  name: string;
+  workspace_name: string;
   password_hash: string;
+  created_at: string;
 }
 
 const globalForUsers = globalThis as unknown as {
@@ -36,20 +41,23 @@ function getAuthSecret(): string {
   );
 }
 
-function getSupabaseAuthClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return null;
-  return createClient(url, anonKey, {
-    auth: { persistSession: false },
-  });
-}
-
 function deriveMcpToken(userId: string): string {
-  return crypto
+  const sig = crypto
     .createHmac("sha256", getAuthSecret())
     .update(`mcp:${userId}`)
     .digest("hex");
+  return `${userId}.${sig}`;
+}
+
+function toPublicUser(user: StoredUser): AuthUser {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    workspace_name: user.workspace_name,
+    mcp_token: deriveMcpToken(user.id),
+    created_at: user.created_at,
+  };
 }
 
 function loadLocalUsers(): StoredUser[] {
@@ -79,17 +87,6 @@ function saveLocalUsers(users: StoredUser[]): void {
   } catch {
     // Ignore write failures in read-only environments
   }
-}
-
-function toPublicUser(user: StoredUser): AuthUser {
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    workspace_name: user.workspace_name,
-    mcp_token: user.mcp_token,
-    created_at: user.created_at,
-  };
 }
 
 function hashPassword(password: string): string {
@@ -163,27 +160,38 @@ export async function signUpUser(input: {
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim();
   const workspace_name = input.workspace_name?.trim() || `${name}'s Workspace`;
+  const password_hash = hashPassword(input.password);
 
-  const supabase = getSupabaseAuthClient();
-  if (supabase) {
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password: input.password,
-      options: {
-        data: { name, workspace_name },
-      },
-    });
-    if (error || !data.user) {
-      throw new Error(error?.message || "Failed to create account");
+  if (supabaseAdmin) {
+    const { data: existing, error: lookupErr } = await supabaseAdmin
+      .from("users")
+      .select("id")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(`Database error: ${lookupErr.message}`);
     }
-    return {
-      id: data.user.id,
-      email: data.user.email || email,
-      name,
-      workspace_name,
-      mcp_token: deriveMcpToken(data.user.id),
-      created_at: data.user.created_at || new Date().toISOString(),
-    };
+    if (existing) {
+      throw new Error("An account with this email already exists");
+    }
+
+    const { data: created, error: insertErr } = await supabaseAdmin
+      .from("users")
+      .insert({
+        email,
+        name,
+        workspace_name,
+        password_hash,
+      })
+      .select("id, email, name, workspace_name, password_hash, created_at")
+      .single();
+
+    if (insertErr || !created) {
+      throw new Error(insertErr?.message || "Failed to create account");
+    }
+
+    return toPublicUser(created as StoredUser);
   }
 
   const users = loadLocalUsers();
@@ -191,15 +199,13 @@ export async function signUpUser(input: {
     throw new Error("An account with this email already exists");
   }
 
-  const id = crypto.randomUUID();
   const newUser: StoredUser = {
-    id,
+    id: crypto.randomUUID(),
     email,
     name,
     workspace_name,
-    mcp_token: deriveMcpToken(id),
+    password_hash,
     created_at: new Date().toISOString(),
-    password_hash: hashPassword(input.password),
   };
 
   saveLocalUsers([...users, newUser]);
@@ -212,24 +218,21 @@ export async function loginUser(input: {
 }): Promise<AuthUser> {
   const email = input.email.trim().toLowerCase();
 
-  const supabase = getSupabaseAuthClient();
-  if (supabase) {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password: input.password,
-    });
-    if (error || !data.user) {
+  if (supabaseAdmin) {
+    const { data: found, error } = await supabaseAdmin
+      .from("users")
+      .select("id, email, name, workspace_name, password_hash, created_at")
+      .eq("email", email)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Database error: ${error.message}`);
+    }
+    if (!found || !verifyPassword(input.password, found.password_hash)) {
       throw new Error("Invalid email or password");
     }
-    const meta = (data.user.user_metadata ?? {}) as Record<string, string>;
-    return {
-      id: data.user.id,
-      email: data.user.email || email,
-      name: meta.name || email.split("@")[0],
-      workspace_name: meta.workspace_name || "Workspace",
-      mcp_token: deriveMcpToken(data.user.id),
-      created_at: data.user.created_at || new Date().toISOString(),
-    };
+
+    return toPublicUser(found as StoredUser);
   }
 
   const users = loadLocalUsers();
@@ -247,15 +250,21 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   const verified = verifySessionToken(token);
   if (!verified) return null;
 
-  // When using local credential store, ensure the user still exists on disk
-  if (!getSupabaseAuthClient()) {
-    const users = loadLocalUsers();
-    const exists = users.find((u) => u.id === verified.id);
-    if (!exists) return null;
-    return toPublicUser(exists);
+  if (supabaseAdmin) {
+    const { data: exists, error } = await supabaseAdmin
+      .from("users")
+      .select("id, email, name, workspace_name, password_hash, created_at")
+      .eq("id", verified.id)
+      .maybeSingle();
+
+    if (error || !exists) return null;
+    return toPublicUser(exists as StoredUser);
   }
 
-  return verified;
+  const users = loadLocalUsers();
+  const exists = users.find((u) => u.id === verified.id);
+  if (!exists) return null;
+  return toPublicUser(exists);
 }
 
 /**
@@ -271,16 +280,18 @@ export async function requireAuth(): Promise<AuthUser> {
 
 export function getUserIdByMcpToken(token: string | null): string | null {
   if (!token) return null;
-  const users = loadLocalUsers();
-  for (const user of users) {
-    const expected = Buffer.from(user.mcp_token);
-    const provided = Buffer.from(token);
-    if (
-      expected.length === provided.length &&
-      crypto.timingSafeEqual(expected, provided)
-    ) {
-      return user.id;
-    }
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [userId] = parts;
+  if (!userId) return null;
+
+  const expected = Buffer.from(deriveMcpToken(userId));
+  const provided = Buffer.from(token);
+  if (
+    expected.length === provided.length &&
+    crypto.timingSafeEqual(expected, provided)
+  ) {
+    return userId;
   }
   return null;
 }

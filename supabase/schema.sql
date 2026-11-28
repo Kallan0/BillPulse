@@ -1,6 +1,18 @@
 -- BillPulse PostgreSQL / Supabase Schema
 -- Run this in the Supabase SQL Editor to initialize tables.
 
+-- 0. Users Table
+create table if not exists users (
+  id uuid primary key default gen_random_uuid(),
+  email text unique not null,
+  name text not null,
+  workspace_name text not null,
+  password_hash text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_users_email on users(email);
+
 -- 1. Invoices Table
 create table if not exists invoices (
   id uuid primary key default gen_random_uuid(),
@@ -31,6 +43,32 @@ create table if not exists invoice_items (
   unit_price numeric not null default 0,
   sort_order int not null default 0
 );
+
+-- Add columns safely if table was created with an earlier schema
+alter table invoices add column if not exists user_id uuid;
+alter table invoices add column if not exists access_token text;
+alter table invoices add column if not exists slug text;
+alter table invoices add column if not exists invoice_number text;
+alter table invoices add column if not exists client_name text;
+alter table invoices add column if not exists client_email text;
+alter table invoices add column if not exists currency text default 'INR';
+alter table invoices add column if not exists tax_percent numeric default 18;
+alter table invoices add column if not exists status text default 'DRAFT';
+alter table invoices add column if not exists due_date date;
+alter table invoices add column if not exists notes text;
+alter table invoices add column if not exists payment_link text;
+alter table invoices add column if not exists source text default 'MANUAL';
+alter table invoices add column if not exists created_at timestamptz default now();
+alter table invoices add column if not exists updated_at timestamptz default now();
+
+alter table invoice_items add column if not exists invoice_id uuid references invoices(id) on delete cascade;
+alter table invoice_items add column if not exists description text;
+alter table invoice_items add column if not exists quantity numeric default 1;
+alter table invoice_items add column if not exists unit_price numeric default 0;
+alter table invoice_items add column if not exists sort_order int default 0;
+
+-- Refresh PostgREST schema cache
+notify pgrst, 'reload schema';
 
 -- Indexes for fast lookups
 create index if not exists idx_invoices_user_id on invoices(user_id);

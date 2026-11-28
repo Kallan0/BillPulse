@@ -18,6 +18,7 @@ function getSupabaseClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
   return createClient(url, key, {
@@ -280,8 +281,7 @@ export async function createInvoice(
   if (supabase) {
     const { data: existingNums } = await supabase
       .from("invoices")
-      .select("invoice_number")
-      .eq("user_id", userId);
+      .select("invoice_number");
     const invoice_number = generateNextInvoiceNumber(existingNums ?? []);
 
     const { data: created, error } = await supabase
