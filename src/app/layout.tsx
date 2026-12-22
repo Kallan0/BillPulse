@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, JetBrains_Mono } from "next/font/google";
+import { LoadingProvider } from "@/components/LoadingProvider";
 import "./globals.css";
 
 const hankenGrotesk = Hanken_Grotesk({
@@ -31,7 +32,7 @@ export default function RootLayout({
       className={`${hankenGrotesk.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-canvas-bg font-sans text-on-surface">
-        {children}
+        <LoadingProvider>{children}</LoadingProvider>
       </body>
     </html>
   );

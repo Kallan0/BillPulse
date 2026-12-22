@@ -56,7 +56,10 @@ export function DashboardClient({
 
   const fetchLatest = useCallback(async () => {
     try {
-      const res = await fetch("/api/invoices", { cache: "no-store" });
+      const res = await fetch("/api/invoices", {
+        cache: "no-store",
+        headers: { "x-silent-poll": "1" },
+      });
       if (!res.ok) return;
       const data = (await res.json()) as DashboardResponse;
       setInvoices(data.invoices);
