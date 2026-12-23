@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronsUpDown, LogOut, Plus } from "lucide-react";
+import { LogOut, Plus } from "lucide-react";
 import { ClaudeIcon } from "./ClaudeIcon";
 import { ConnectClaudeModal } from "./ConnectClaudeModal";
 
@@ -67,7 +67,6 @@ export function AppShell({
               <span className="text-[12px] font-medium text-on-surface">
                 {workspaceName}
               </span>
-              <ChevronsUpDown className="w-3.5 h-3.5 text-outline" />
             </div>
 
             <div className="h-4 w-px bg-border-subtle hidden md:block" />
@@ -148,11 +147,37 @@ export function AppShell({
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign out</span>
             </button>
+            <div className="w-8 h-8 rounded-full bg-brand-navy text-surface-white flex items-center justify-center text-[11px] font-semibold ring-1 ring-border-subtle">
+              {workspaceName.slice(0, 2).toUpperCase()}
+            </div>
           </div>
         </div>
+        {/* Mobile Navigation Strip */}
+        <nav className="md:hidden flex items-center gap-4 px-4 h-10 border-t border-border-subtle bg-surface-white overflow-x-auto">
+          {(
+            [
+              { href: "/", label: "Invoices", key: "invoices" },
+              { href: "/expenses", label: "Expenses", key: "expenses" },
+              { href: "/clients", label: "Clients", key: "clients" },
+              { href: "/analytics", label: "Analytics", key: "analytics" },
+            ] as const
+          ).map((item) => (
+            <Link
+              key={item.key}
+              href={item.href}
+              className={`text-[12px] whitespace-nowrap h-full flex items-center ${
+                activeNav === item.key
+                  ? "text-primary font-semibold border-b-2 border-primary"
+                  : "text-on-surface-variant"
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
       </header>
 
-      <main className="w-full pt-16 bg-canvas-bg min-h-screen flex-1 flex flex-col">
+      <main className="w-full pt-26 md:pt-16 bg-canvas-bg min-h-screen flex-1 flex flex-col">
         {children}
       </main>
 

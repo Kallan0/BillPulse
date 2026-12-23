@@ -14,6 +14,7 @@ export default async function HomePage() {
     <DashboardClient
       initialData={initialData}
       initialExpenses={initialExpenses.expenses}
+      userId={user.id}
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
     />

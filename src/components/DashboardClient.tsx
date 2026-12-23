@@ -36,6 +36,7 @@ import {
 interface DashboardClientProps {
   initialData: DashboardResponse;
   initialExpenses?: Expense[];
+  userId?: string;
   workspaceName?: string;
   mcpToken?: string;
 }
@@ -48,6 +49,7 @@ const SAMPLE_PROMPT =
 export function DashboardClient({
   initialData,
   initialExpenses = [],
+  userId,
   workspaceName = "Workspace",
   mcpToken,
 }: DashboardClientProps) {
@@ -91,6 +93,16 @@ export function DashboardClient({
     const timer = setInterval(fetchLatest, 4000);
     return () => clearInterval(timer);
   }, [fetchLatest]);
+
+  useEffect(() => {
+    if (!userId || typeof window === "undefined") return;
+    const key = `billpulse_mcp_onboarded:${userId}`;
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, "1");
+      const timer = setTimeout(() => setClaudeModalOpen(true), 0);
+      return () => clearTimeout(timer);
+    }
+  }, [userId]);
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -250,11 +262,23 @@ export function DashboardClient({
         share: grandTotalAll > 0 ? Math.round((c.total / grandTotalAll) * 100) : 0,
       }));
 
+    const currInflow = months[5]?.inflow ?? 0;
+    const prevInflow = months[4]?.inflow ?? 0;
+    let momGrowthPct: number | null = null;
+    if (prevInflow > 0) {
+      momGrowthPct = Math.round(((currInflow - prevInflow) / prevInflow) * 1000) / 10;
+    } else if (currInflow > 0) {
+      momGrowthPct = 100;
+    } else {
+      momGrowthPct = 0;
+    }
+
     return {
       agingBuckets: Object.values(aging),
       totalSentAging,
       months,
       maxCashBar,
+      momGrowthPct,
       netCashflow: kpis.total_paid - totalExpenses,
       topClients,
     };
@@ -350,16 +374,23 @@ export function DashboardClient({
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                  Collected (30d)
+                  Total Collected
                 </span>
                 <div className="font-tabular text-[28px] leading-[36px] text-primary tracking-[-0.02em] font-medium mt-1">
                   {formatMoney(kpis.total_paid, primaryCurrency)}
                 </div>
               </div>
-              <div className="inline-flex items-center gap-1 px-2 py-1 rounded bg-secondary-container/40 text-on-secondary-container">
-                <TrendingUp className="w-3.5 h-3.5 text-secondary" />
+              <div
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded ${
+                  (analystData.momGrowthPct ?? 0) >= 0
+                    ? "bg-secondary-container/40 text-on-secondary-container"
+                    : "bg-red-50 text-error"
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
                 <span className="font-tabular text-[12px] font-semibold">
-                  +14.2%
+                  {(analystData.momGrowthPct ?? 0) > 0 ? "+" : ""}
+                  {(analystData.momGrowthPct ?? 0).toFixed(1)}%
                 </span>
               </div>
             </div>
@@ -1010,10 +1041,17 @@ export function DashboardClient({
                                   </span>
                                 )}
                                 {inv.status === "SENT" && (
-                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200/70 text-[11px] font-semibold text-amber-700">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
-                                    Sent
-                                  </span>
+                                  <>
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200/70 text-[11px] font-semibold text-amber-700">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
+                                      Sent
+                                    </span>
+                                    {getDaysOverdue(inv.due_date, inv.status) > 0 && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-50 border border-red-200/70 text-[10px] font-semibold text-error">
+                                        {getDaysOverdue(inv.due_date, inv.status)}d overdue
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                                 {inv.status === "PAID" && (
                                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-secondary-container/40 text-on-secondary-container text-[11px] font-semibold">
