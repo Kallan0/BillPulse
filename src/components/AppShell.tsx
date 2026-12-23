@@ -33,6 +33,7 @@ export function AppShell({
   useEffect(() => {
     if (mcpConnected) return;
     const checkConnection = async () => {
+      if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch("/api/auth/me", {
           cache: "no-store",
@@ -47,7 +48,7 @@ export function AppShell({
         // Ignore transient errors
       }
     };
-    const timer = setInterval(checkConnection, 4000);
+    const timer = setInterval(checkConnection, 10000);
     return () => clearInterval(timer);
   }, [mcpConnected]);
 

@@ -92,7 +92,9 @@ export function DashboardClient({
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(fetchLatest, 4000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") fetchLatest();
+    }, 10000);
     return () => clearInterval(timer);
   }, [fetchLatest]);
 
@@ -1112,7 +1114,7 @@ export function DashboardClient({
                 <span>
                   Showing {filteredInvoices.length} of {invoices.length} invoices
                 </span>
-                <span className="font-tabular">Live Sync: 4s</span>
+                <span className="font-tabular">Live Sync: 10s</span>
               </div>
             </div>
           </div>

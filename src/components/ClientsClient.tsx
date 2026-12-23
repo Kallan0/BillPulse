@@ -56,7 +56,9 @@ export function ClientsClient({
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(fetchLatest, 4000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") fetchLatest();
+    }, 10000);
     return () => clearInterval(timer);
   }, [fetchLatest]);
 

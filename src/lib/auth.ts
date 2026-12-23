@@ -30,7 +30,17 @@ interface StoredUser {
 
 const globalForUsers = globalThis as unknown as {
   __billpulseUsers?: StoredUser[];
+  __billpulseUserCache?: Map<string, { user: AuthUser; expiresAt: number }>;
 };
+
+const USER_CACHE_TTL_MS = 30_000;
+
+function getUserCache(): Map<string, { user: AuthUser; expiresAt: number }> {
+  if (!globalForUsers.__billpulseUserCache) {
+    globalForUsers.__billpulseUserCache = new Map();
+  }
+  return globalForUsers.__billpulseUserCache;
+}
 
 function getAuthSecret(): string {
   return (
@@ -258,6 +268,11 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   if (!verified) return null;
 
   if (supabaseAdmin) {
+    const cached = getUserCache().get(verified.id);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.user;
+    }
+
     const { data: exists, error } = await supabaseAdmin
       .from("users")
       .select(
@@ -267,7 +282,12 @@ export async function getSessionUser(): Promise<AuthUser | null> {
       .maybeSingle();
 
     if (error || !exists) return null;
-    return toPublicUser(exists as StoredUser);
+    const publicUser = toPublicUser(exists as StoredUser);
+    getUserCache().set(verified.id, {
+      user: publicUser,
+      expiresAt: Date.now() + USER_CACHE_TTL_MS,
+    });
+    return publicUser;
   }
 
   const users = loadLocalUsers();
@@ -307,6 +327,7 @@ export function getUserIdByMcpToken(token: string | null): string | null {
 
 export async function markMcpConnected(userId: string): Promise<void> {
   const now = new Date().toISOString();
+  getUserCache().delete(userId);
   if (supabaseAdmin) {
     await supabaseAdmin
       .from("users")

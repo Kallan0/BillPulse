@@ -1,7 +1,8 @@
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { SupabaseClient } from "@supabase/supabase-js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { supabaseAdmin } from "./supabase";
 import {
   computeInvoiceTotals,
   Currency,
@@ -25,15 +26,7 @@ import type {
 } from "./validation";
 
 function getSupabaseClient(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, {
-    auth: { persistSession: false },
-  });
+  return supabaseAdmin;
 }
 
 function hydrateInvoice(
