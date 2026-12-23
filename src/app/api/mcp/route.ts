@@ -200,6 +200,7 @@ function makeMcpRequestHandler(baseUrl: string, userId: string) {
             const totals = computeInvoiceTotals(args.items, taxPercent, tdsPercent);
             const editUrl = `${baseUrl}/invoices/${created.id}`;
             const publicUrl = `${baseUrl}/i/${slug}?token=${access_token}`;
+            const pdfUrl = `${baseUrl}/api/public/${slug}/pdf?token=${access_token}`;
 
             const lines = [
               `Created **${invoice_number}** for ${args.client_name} (DRAFT)`,
@@ -210,6 +211,8 @@ function makeMcpRequestHandler(baseUrl: string, userId: string) {
               }`,
               `Edit: ${editUrl}`,
               `Client URL: ${publicUrl}`,
+              `PDF: ${pdfUrl}`,
+              `CONFIRMATION_REQUIRED: Before sending via email/Gmail MCP or calling update_invoice_status(SENT), show summary, recipient (${args.client_email ?? "ask if missing"}), PDF URL, and Client URL, and ask user to reply "Yes".`,
             ];
 
             return {
@@ -458,6 +461,80 @@ function makeMcpRequestHandler(baseUrl: string, userId: string) {
               ],
             };
           }
+        }
+      );
+
+      // 6. prepare_invoice_send (PDF + Client URL + email draft + mandatory user "Yes" confirmation)
+      server.registerTool(
+        "prepare_invoice_send",
+        {
+          description:
+            "Prepare an invoice's PDF download link, public URL, and email draft. ALWAYS ask user for 'Yes' confirmation before sending via email/Gmail MCP.",
+          inputSchema: z.object({
+            identifier: z.string().trim().min(1),
+            recipient_email: z.string().trim().email().optional(),
+          }),
+        },
+        async (args) => {
+          if (!supabaseAdmin) {
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: "Supabase not configured." }],
+            };
+          }
+
+          const { data: matches, error } = await supabaseAdmin
+            .from("invoices")
+            .select("*, invoice_items(*)")
+            .eq("user_id", userId)
+            .or(`invoice_number.eq.${args.identifier},slug.eq.${args.identifier}`)
+            .limit(1);
+
+          if (error) {
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: `DB error: ${error.message}` }],
+            };
+          }
+
+          const inv = matches?.[0];
+          if (!inv) {
+            return {
+              isError: true,
+              content: [{ type: "text" as const, text: `Invoice "${args.identifier}" not found.` }],
+            };
+          }
+
+          const items = (inv.invoice_items as InvoiceItem[]) ?? [];
+          const totals = computeInvoiceTotals(
+            items,
+            Number(inv.tax_percent),
+            Number(inv.tds_percent ?? 0)
+          );
+          const currency = (inv.currency || "INR") as Currency;
+          const recipient = args.recipient_email || inv.client_email || "MISSING_EMAIL";
+          const publicUrl = `${baseUrl}/i/${inv.slug}?token=${inv.access_token}`;
+          const pdfUrl = `${baseUrl}/api/public/${inv.slug}/pdf?token=${inv.access_token}`;
+          const subject = `Invoice ${inv.invoice_number} - ${formatMoney(totals.grand_total, currency)}`;
+          const body = `Hi ${inv.client_name},\n\nPlease find invoice ${inv.invoice_number} for ${formatMoney(totals.grand_total, currency)}${inv.due_date ? ` (Due: ${inv.due_date})` : ""}.\n\nView Invoice: ${publicUrl}\nDownload PDF: ${pdfUrl}\n\nThank you!`;
+
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: [
+                  `Invoice: ${inv.invoice_number} (${inv.client_name})`,
+                  `To: ${recipient}`,
+                  `Total: ${formatMoney(totals.grand_total, currency)}`,
+                  `PDF: ${pdfUrl}`,
+                  `Client URL: ${publicUrl}`,
+                  `Subject: ${subject}`,
+                  `Body:\n${body}`,
+                  `CONFIRMATION_REQUIRED: Present To, Total, Subject, PDF URL, and Client URL to the user and wait for explicit "Yes" before calling Gmail/email MCP and update_invoice_status(SENT).`,
+                ].join("\n"),
+              },
+            ],
+          };
         }
       );
     },

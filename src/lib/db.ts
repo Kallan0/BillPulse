@@ -113,8 +113,11 @@ function generateAccessToken(): string {
   return crypto.randomBytes(24).toString("hex");
 }
 
-function timingSafeMatch(expected: string, provided: string | null): boolean {
-  if (!provided) return false;
+function timingSafeMatch(
+  expected: string | null | undefined,
+  provided: string | null | undefined
+): boolean {
+  if (!expected || !provided) return false;
   const a = Buffer.from(expected);
   const b = Buffer.from(provided);
   if (a.length !== b.length) return false;

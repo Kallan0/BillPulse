@@ -20,6 +20,7 @@ export default async function PublicInvoicePage({
 
   return (
     <PublicInvoiceClient
+      accessToken={token ?? ""}
       invoice={{
         slug: invoice.slug,
         invoice_number: invoice.invoice_number,

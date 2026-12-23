@@ -19,13 +19,17 @@ import {
 } from "@/lib/types";
 
 interface PublicInvoiceClientProps {
+  accessToken?: string;
   invoice: Omit<
     Invoice,
     "id" | "user_id" | "access_token" | "source" | "updated_at"
   >;
 }
 
-export function PublicInvoiceClient({ invoice }: PublicInvoiceClientProps) {
+export function PublicInvoiceClient({
+  accessToken = "",
+  invoice,
+}: PublicInvoiceClientProps) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [paidConfirmed, setPaidConfirmed] = useState(
     invoice.status === "PAID"
@@ -77,14 +81,14 @@ export function PublicInvoiceClient({ invoice }: PublicInvoiceClientProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="h-9 px-3 rounded-lg bg-surface-white hover:bg-canvas-bg text-on-surface text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border border-border-subtle cursor-pointer"
+            <a
+              href={`/api/public/${invoice.slug}/pdf?token=${encodeURIComponent(accessToken)}`}
+              download={`${invoice.invoice_number}.pdf`}
+              className="h-9 px-3 rounded-lg bg-surface-white hover:bg-canvas-bg text-on-surface text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border border-border-subtle"
             >
               <Printer className="w-4 h-4 text-outline" />
               <span className="hidden sm:inline">Download PDF</span>
-            </button>
+            </a>
 
             {!paidConfirmed && (
               <button

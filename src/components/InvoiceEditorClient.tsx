@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Download,
   ExternalLink,
   Link2,
   PlusCircle,
@@ -333,6 +334,15 @@ export function InvoiceEditorClient({
                   <span className="hidden sm:inline">Client View</span>
                 </Link>
 
+                <a
+                  href={`/api/public/${initialInvoice.slug}/pdf?token=${encodeURIComponent(initialInvoice.access_token)}`}
+                  download={`${initialInvoice.invoice_number}.pdf`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-surface-white border border-border-subtle text-on-surface hover:bg-surface-container-low transition-colors text-[12px] font-medium"
+                >
+                  <Download className="w-3.5 h-3.5 text-outline" />
+                  <span className="hidden sm:inline">PDF</span>
+                </a>
+
                 <button
                   type="button"
                   disabled={deleting}
@@ -383,10 +393,12 @@ export function InvoiceEditorClient({
                 <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
                   Client Details
                 </span>
-                <span className="font-tabular text-[12px] text-secondary flex items-center gap-1">
-                  <Verified className="w-3.5 h-3.5" />
-                  Auto-Matched
-                </span>
+                {initialInvoice.source === "CLAUDE" && (
+                  <span className="font-tabular text-[12px] text-secondary flex items-center gap-1">
+                    <Verified className="w-3.5 h-3.5" />
+                    Auto-Matched
+                  </span>
+                )}
               </div>
               <div className="space-y-3">
                 <div>
