@@ -45,6 +45,7 @@ create table if not exists invoice_items (
 );
 
 -- Add columns safely if table was created with an earlier schema
+alter table users add column if not exists mcp_connected_at timestamptz;
 alter table invoices add column if not exists user_id uuid;
 alter table invoices add column if not exists access_token text;
 alter table invoices add column if not exists slug text;

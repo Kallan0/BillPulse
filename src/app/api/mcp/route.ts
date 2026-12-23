@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
-import { getUserIdByMcpToken } from "@/lib/auth";
+import { getUserIdByMcpToken, markMcpConnected } from "@/lib/auth";
 import { createExpense, getCABriefing } from "@/lib/db";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
@@ -562,6 +562,7 @@ async function handleMcpRequest(request: NextRequest): Promise<Response> {
     );
   }
 
+  await markMcpConnected(userId).catch(() => {});
   const baseUrl = getAppBaseUrl(request);
   const handler = makeMcpRequestHandler(baseUrl, userId);
   const response = await handler(request);

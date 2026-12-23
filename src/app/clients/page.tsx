@@ -12,6 +12,7 @@ export default async function ClientsPage() {
       initialInvoices={invoices}
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
+      mcpConnected={user.mcp_connected}
     />
   );
 }

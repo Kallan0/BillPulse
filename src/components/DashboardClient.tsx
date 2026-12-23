@@ -39,6 +39,7 @@ interface DashboardClientProps {
   userId?: string;
   workspaceName?: string;
   mcpToken?: string;
+  mcpConnected?: boolean;
 }
 
 type FilterTab = "ALL" | InvoiceStatus;
@@ -52,6 +53,7 @@ export function DashboardClient({
   userId,
   workspaceName = "Workspace",
   mcpToken,
+  mcpConnected = false,
 }: DashboardClientProps) {
   const router = useRouter();
   const [invoices, setInvoices] = useState<Invoice[]>(initialData.invoices);
@@ -95,14 +97,14 @@ export function DashboardClient({
   }, [fetchLatest]);
 
   useEffect(() => {
-    if (!userId || typeof window === "undefined") return;
+    if (!userId || mcpConnected || typeof window === "undefined") return;
     const key = `billpulse_mcp_onboarded:${userId}`;
     if (!localStorage.getItem(key)) {
       localStorage.setItem(key, "1");
       const timer = setTimeout(() => setClaudeModalOpen(true), 0);
       return () => clearTimeout(timer);
     }
-  }, [userId]);
+  }, [userId, mcpConnected]);
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -291,6 +293,7 @@ export function DashboardClient({
       activeNav="invoices"
       workspaceName={workspaceName}
       mcpToken={mcpToken}
+      mcpConnected={mcpConnected}
     >
       <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-10 flex flex-col gap-6">
         {/* Top Action & Context Banner */}

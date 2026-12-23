@@ -21,6 +21,7 @@ export default async function InvoiceEditorPage({
       initialInvoice={invoice}
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
+      mcpConnected={user.mcp_connected}
     />
   );
 }

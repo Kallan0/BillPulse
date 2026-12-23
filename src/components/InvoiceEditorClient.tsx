@@ -34,6 +34,7 @@ interface InvoiceEditorClientProps {
   isNew?: boolean;
   workspaceName?: string;
   mcpToken?: string;
+  mcpConnected?: boolean;
 }
 
 interface EditableItem {
@@ -48,6 +49,7 @@ export function InvoiceEditorClient({
   isNew = false,
   workspaceName = "Workspace",
   mcpToken,
+  mcpConnected = false,
 }: InvoiceEditorClientProps) {
   const router = useRouter();
   const [clientName, setClientName] = useState(initialInvoice.client_name);
@@ -239,6 +241,7 @@ export function InvoiceEditorClient({
       activeNav="invoices"
       workspaceName={workspaceName}
       mcpToken={mcpToken}
+      mcpConnected={mcpConnected}
     >
       {/* Sticky Editor Sub-Header */}
       <div className="sticky top-16 z-30 w-full bg-surface-white/95 backdrop-blur-md border-b border-border-subtle">

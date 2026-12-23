@@ -16,6 +16,7 @@ export default async function AnalyticsPage() {
       initialExpenses={expenses}
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
+      mcpConnected={user.mcp_connected}
     />
   );
 }

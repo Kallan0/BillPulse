@@ -17,6 +17,7 @@ export default async function HomePage() {
       userId={user.id}
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
+      mcpConnected={user.mcp_connected}
     />
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LogOut, Plus } from "lucide-react";
@@ -12,6 +12,7 @@ interface AppShellProps {
   activeNav?: "invoices" | "expenses" | "clients" | "analytics" | "settings";
   workspaceName?: string;
   mcpToken?: string;
+  mcpConnected?: boolean;
 }
 
 export function AppShell({
@@ -19,11 +20,36 @@ export function AppShell({
   activeNav = "invoices",
   workspaceName = "Workspace",
   mcpToken,
+  mcpConnected: initialMcpConnected,
 }: AppShellProps) {
   const router = useRouter();
   const [claudeModalOpen, setClaudeModalOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mcpConnected, setMcpConnected] = useState(
+    Boolean(initialMcpConnected)
+  );
+
+  useEffect(() => {
+    if (mcpConnected) return;
+    const checkConnection = async () => {
+      try {
+        const res = await fetch("/api/auth/me", {
+          cache: "no-store",
+          headers: { "x-silent-poll": "1" },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.user?.mcp_connected) {
+          setMcpConnected(true);
+        }
+      } catch {
+        // Ignore transient errors
+      }
+    };
+    const timer = setInterval(checkConnection, 4000);
+    return () => clearInterval(timer);
+  }, [mcpConnected]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -119,14 +145,16 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setClaudeModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#D97757] hover:bg-[#C6613F] border border-[#C6613F] text-white transition-colors text-[12px] font-medium shadow-[0_1px_3px_rgba(217,119,87,0.25)] cursor-pointer"
-            >
-              <ClaudeIcon className="w-3.5 h-3.5 text-white" />
-              <span>Connect Claude</span>
-            </button>
+            {!mcpConnected && (
+              <button
+                type="button"
+                onClick={() => setClaudeModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#D97757] hover:bg-[#C6613F] border border-[#C6613F] text-white transition-colors text-[12px] font-medium shadow-[0_1px_3px_rgba(217,119,87,0.25)] cursor-pointer"
+              >
+                <ClaudeIcon className="w-3.5 h-3.5 text-white" />
+                <span>Connect Claude</span>
+              </button>
+            )}
 
             <Link
               href="/invoices/new"

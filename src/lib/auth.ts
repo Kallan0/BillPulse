@@ -14,6 +14,7 @@ export interface AuthUser {
   name: string;
   workspace_name: string;
   mcp_token: string;
+  mcp_connected: boolean;
   created_at: string;
 }
 
@@ -23,6 +24,7 @@ interface StoredUser {
   name: string;
   workspace_name: string;
   password_hash: string;
+  mcp_connected_at?: string | null;
   created_at: string;
 }
 
@@ -56,6 +58,7 @@ function toPublicUser(user: StoredUser): AuthUser {
     name: user.name,
     workspace_name: user.workspace_name,
     mcp_token: deriveMcpToken(user.id),
+    mcp_connected: Boolean(user.mcp_connected_at),
     created_at: user.created_at,
   };
 }
@@ -184,7 +187,9 @@ export async function signUpUser(input: {
         workspace_name,
         password_hash,
       })
-      .select("id, email, name, workspace_name, password_hash, created_at")
+      .select(
+        "id, email, name, workspace_name, password_hash, mcp_connected_at, created_at"
+      )
       .single();
 
     if (insertErr || !created) {
@@ -221,7 +226,9 @@ export async function loginUser(input: {
   if (supabaseAdmin) {
     const { data: found, error } = await supabaseAdmin
       .from("users")
-      .select("id, email, name, workspace_name, password_hash, created_at")
+      .select(
+        "id, email, name, workspace_name, password_hash, mcp_connected_at, created_at"
+      )
       .eq("email", email)
       .maybeSingle();
 
@@ -253,7 +260,9 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   if (supabaseAdmin) {
     const { data: exists, error } = await supabaseAdmin
       .from("users")
-      .select("id, email, name, workspace_name, password_hash, created_at")
+      .select(
+        "id, email, name, workspace_name, password_hash, mcp_connected_at, created_at"
+      )
       .eq("id", verified.id)
       .maybeSingle();
 
@@ -294,4 +303,23 @@ export function getUserIdByMcpToken(token: string | null): string | null {
     return userId;
   }
   return null;
+}
+
+export async function markMcpConnected(userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  if (supabaseAdmin) {
+    await supabaseAdmin
+      .from("users")
+      .update({ mcp_connected_at: now })
+      .eq("id", userId)
+      .is("mcp_connected_at", null);
+    return;
+  }
+
+  const users = loadLocalUsers();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx !== -1 && !users[idx].mcp_connected_at) {
+    users[idx] = { ...users[idx], mcp_connected_at: now };
+    saveLocalUsers(users);
+  }
 }

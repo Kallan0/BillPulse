@@ -17,6 +17,7 @@ interface ClientsClientProps {
   initialInvoices: Invoice[];
   workspaceName?: string;
   mcpToken?: string;
+  mcpConnected?: boolean;
 }
 
 interface ClientAggregate {
@@ -35,6 +36,7 @@ export function ClientsClient({
   initialInvoices,
   workspaceName,
   mcpToken,
+  mcpConnected = false,
 }: ClientsClientProps) {
   const [invoices, setInvoices] = useState<Invoice[]>(initialInvoices);
   const [searchQuery, setSearchQuery] = useState("");
@@ -112,6 +114,7 @@ export function ClientsClient({
       activeNav="clients"
       workspaceName={workspaceName}
       mcpToken={mcpToken}
+      mcpConnected={mcpConnected}
     >
       <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-10 flex flex-col gap-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

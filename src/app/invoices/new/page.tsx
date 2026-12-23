@@ -18,6 +18,7 @@ export default async function NewInvoicePage({
       isNew
       workspaceName={user.workspace_name}
       mcpToken={user.mcp_token}
+      mcpConnected={user.mcp_connected}
       initialInvoice={{
         id: "new",
         user_id: user.id,
