@@ -7,12 +7,22 @@ import {
   Currency,
   DashboardKPIs,
   DashboardResponse,
+  Expense,
+  ExpenseCategory,
+  ExpenseKPIs,
+  ExpensesResponse,
+  getDaysOverdue,
   Invoice,
   InvoiceItem,
   InvoiceSource,
   InvoiceStatus,
+  toINR,
 } from "./types";
-import type { CreateInvoiceInput, UpdateInvoiceInput } from "./validation";
+import type {
+  CreateExpenseInput,
+  CreateInvoiceInput,
+  UpdateInvoiceInput,
+} from "./validation";
 
 function getSupabaseClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -27,13 +37,26 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 function hydrateInvoice(
-  raw: Omit<Invoice, "items" | "subtotal" | "tax_amount" | "grand_total">,
+  raw: Omit<
+    Invoice,
+    | "items"
+    | "subtotal"
+    | "tax_amount"
+    | "tds_amount"
+    | "grand_total"
+    | "net_receivable"
+  >,
   items: InvoiceItem[]
 ): Invoice {
   const sorted = [...items].sort((a, b) => a.sort_order - b.sort_order);
-  const totals = computeInvoiceTotals(sorted, raw.tax_percent);
+  const totals = computeInvoiceTotals(
+    sorted,
+    raw.tax_percent,
+    raw.tds_percent ?? 0
+  );
   return {
     ...raw,
+    tds_percent: raw.tds_percent ?? 0,
     items: sorted,
     ...totals,
   };
@@ -125,16 +148,17 @@ export function computeDashboardKPIs(invoices: Invoice[]): DashboardKPIs {
   let sent_count = 0;
 
   for (const inv of invoices) {
+    const inrTotal = toINR(inv.grand_total, inv.currency);
     if (inv.status === "SENT") {
-      total_pending += inv.grand_total;
+      total_pending += inrTotal;
       pending_count += 1;
       sent_count += 1;
     } else if (inv.status === "PAID") {
-      total_paid += inv.grand_total;
+      total_paid += inrTotal;
       paid_count += 1;
     } else if (inv.status === "DRAFT") {
       draft_count += 1;
-      draft_value += inv.grand_total;
+      draft_value += inrTotal;
       if (inv.source === "CLAUDE") {
         claude_draft_count += 1;
       }
@@ -151,7 +175,7 @@ export function computeDashboardKPIs(invoices: Invoice[]): DashboardKPIs {
     draft_value: Math.round(draft_value * 100) / 100,
     all_count: invoices.length,
     sent_count,
-    primary_currency: invoices[0]?.currency ?? "USD",
+    primary_currency: "INR",
   };
 }
 
@@ -293,8 +317,10 @@ export async function createInvoice(
         invoice_number,
         client_name: input.client_name,
         client_email: input.client_email || null,
-        currency: input.currency ?? "USD",
+        currency: input.currency ?? "INR",
         tax_percent: input.tax_percent ?? 0,
+        tds_percent: input.tds_percent ?? 0,
+        client_gstin: input.client_gstin || null,
         status,
         due_date: input.due_date || null,
         notes: input.notes || null,
@@ -352,8 +378,10 @@ export async function createInvoice(
       invoice_number,
       client_name: input.client_name,
       client_email: input.client_email || null,
-      currency: (input.currency ?? "USD") as Currency,
+      currency: (input.currency ?? "INR") as Currency,
       tax_percent: input.tax_percent ?? 0,
+      tds_percent: input.tds_percent ?? 0,
+      client_gstin: input.client_gstin || null,
       status,
       due_date: input.due_date || null,
       notes: input.notes || null,
@@ -384,6 +412,9 @@ export async function updateInvoice(
       patch.client_email = input.client_email || null;
     if (input.currency !== undefined) patch.currency = input.currency;
     if (input.tax_percent !== undefined) patch.tax_percent = input.tax_percent;
+    if (input.tds_percent !== undefined) patch.tds_percent = input.tds_percent;
+    if (input.client_gstin !== undefined)
+      patch.client_gstin = input.client_gstin || null;
     if (input.status !== undefined) patch.status = input.status;
     if (input.due_date !== undefined) patch.due_date = input.due_date || null;
     if (input.notes !== undefined) patch.notes = input.notes || null;
@@ -447,6 +478,14 @@ export async function updateInvoice(
         input.tax_percent !== undefined
           ? input.tax_percent
           : current.tax_percent,
+      tds_percent:
+        input.tds_percent !== undefined
+          ? input.tds_percent
+          : current.tds_percent,
+      client_gstin:
+        input.client_gstin !== undefined
+          ? input.client_gstin || null
+          : current.client_gstin,
       status: input.status ?? current.status,
       due_date:
         input.due_date !== undefined
@@ -563,4 +602,259 @@ export async function getReceivablesSummaryByCurrency(userId: string): Promise<
   }
 
   return Array.from(map.values());
+}
+
+const EXPENSES_FILE = path.join(process.cwd(), ".billpulse-expenses.json");
+
+const globalForExpenses = globalThis as unknown as {
+  __billpulseExpenses?: Expense[];
+};
+
+function loadLocalExpenses(): Expense[] {
+  if (globalForExpenses.__billpulseExpenses) {
+    return globalForExpenses.__billpulseExpenses;
+  }
+  try {
+    if (fs.existsSync(EXPENSES_FILE)) {
+      const raw = fs.readFileSync(EXPENSES_FILE, "utf8");
+      const parsed = JSON.parse(raw) as Expense[];
+      if (Array.isArray(parsed)) {
+        globalForExpenses.__billpulseExpenses = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Fallback to empty
+  }
+  globalForExpenses.__billpulseExpenses = [];
+  return [];
+}
+
+function saveLocalExpenses(expenses: Expense[]): void {
+  globalForExpenses.__billpulseExpenses = expenses;
+  try {
+    fs.writeFileSync(EXPENSES_FILE, JSON.stringify(expenses, null, 2), "utf8");
+  } catch {
+    // Ignore write failures
+  }
+}
+
+export function computeExpenseKPIs(expenses: Expense[]): ExpenseKPIs {
+  let total_spend = 0;
+  let total_gst_credit = 0;
+  let claude_count = 0;
+
+  for (const exp of expenses) {
+    total_spend += Number(exp.amount || 0);
+    total_gst_credit += Number(exp.gst_amount || 0);
+    if (exp.source === "CLAUDE") claude_count += 1;
+  }
+
+  return {
+    total_spend: Math.round(total_spend * 100) / 100,
+    total_gst_credit: Math.round(total_gst_credit * 100) / 100,
+    expense_count: expenses.length,
+    claude_count,
+    primary_currency: expenses[0]?.currency ?? "INR",
+  };
+}
+
+export async function listExpenses(userId: string): Promise<ExpensesResponse> {
+  const supabase = getSupabaseClient();
+  let expenses: Expense[];
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("expenses")
+      .select("*")
+      .eq("user_id", userId)
+      .order("expense_date", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (error) throw new Error(`Supabase error: ${error.message}`);
+    expenses = (data ?? []) as Expense[];
+  } else {
+    expenses = loadLocalExpenses()
+      .filter((e) => e.user_id === userId)
+      .sort(
+        (a, b) =>
+          new Date(b.expense_date).getTime() -
+          new Date(a.expense_date).getTime()
+      );
+  }
+
+  return {
+    expenses,
+    kpis: computeExpenseKPIs(expenses),
+  };
+}
+
+export async function createExpense(
+  input: CreateExpenseInput,
+  sourceOverride: InvoiceSource | undefined,
+  userId: string
+): Promise<Expense> {
+  const supabase = getSupabaseClient();
+  const source = sourceOverride ?? input.source ?? "MANUAL";
+  const expense_date =
+    input.expense_date || new Date().toISOString().slice(0, 10);
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("expenses")
+      .insert({
+        user_id: userId,
+        vendor: input.vendor,
+        description: input.description || null,
+        amount: input.amount,
+        gst_amount: input.gst_amount ?? 0,
+        currency: input.currency ?? "INR",
+        category: input.category ?? "Operations",
+        expense_date,
+        source,
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw new Error(`Failed to log expense: ${error?.message}`);
+    }
+    return data as Expense;
+  }
+
+  const all = loadLocalExpenses();
+  const newExpense: Expense = {
+    id: crypto.randomUUID(),
+    user_id: userId,
+    vendor: input.vendor,
+    description: input.description || null,
+    amount: input.amount,
+    gst_amount: input.gst_amount ?? 0,
+    currency: (input.currency ?? "INR") as Currency,
+    category: (input.category ?? "Operations") as ExpenseCategory,
+    expense_date,
+    source,
+    created_at: new Date().toISOString(),
+  };
+
+  saveLocalExpenses([newExpense, ...all]);
+  return newExpense;
+}
+
+export async function deleteExpense(
+  id: string,
+  userId: string
+): Promise<boolean> {
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("expenses")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select("id");
+    if (error) throw new Error(`Failed to delete expense: ${error.message}`);
+    return (data?.length ?? 0) > 0;
+  }
+
+  const all = loadLocalExpenses();
+  const filtered = all.filter((e) => !(e.id === id && e.user_id === userId));
+  if (filtered.length === all.length) return false;
+  saveLocalExpenses(filtered);
+  return true;
+}
+
+export async function getCABriefing(userId: string): Promise<{
+  byCurrency: Array<{
+    currency: Currency;
+    collected: number;
+    pending: number;
+    drafts: number;
+    expenses: number;
+    gst_credit: number;
+    net_cashflow: number;
+  }>;
+  overdue: Array<{
+    invoice_number: string;
+    client_name: string;
+    grand_total: number;
+    currency: Currency;
+    days_overdue: number;
+  }>;
+}> {
+  const [{ invoices }, { expenses }] = await Promise.all([
+    listInvoices(userId),
+    listExpenses(userId),
+  ]);
+
+  const map = new Map<
+    Currency,
+    {
+      currency: Currency;
+      collected: number;
+      pending: number;
+      drafts: number;
+      expenses: number;
+      gst_credit: number;
+      net_cashflow: number;
+    }
+  >();
+
+  const getEntry = (currency: Currency) => {
+    const existing = map.get(currency);
+    if (existing) return existing;
+    const fresh = {
+      currency,
+      collected: 0,
+      pending: 0,
+      drafts: 0,
+      expenses: 0,
+      gst_credit: 0,
+      net_cashflow: 0,
+    };
+    map.set(currency, fresh);
+    return fresh;
+  };
+
+  const overdue: Array<{
+    invoice_number: string;
+    client_name: string;
+    grand_total: number;
+    currency: Currency;
+    days_overdue: number;
+  }> = [];
+
+  for (const inv of invoices) {
+    const entry = getEntry(inv.currency);
+    if (inv.status === "PAID") entry.collected += inv.grand_total;
+    else if (inv.status === "SENT") {
+      entry.pending += inv.grand_total;
+      const days = getDaysOverdue(inv.due_date, inv.status);
+      if (days > 0) {
+        overdue.push({
+          invoice_number: inv.invoice_number,
+          client_name: inv.client_name,
+          grand_total: inv.grand_total,
+          currency: inv.currency,
+          days_overdue: days,
+        });
+      }
+    } else {
+      entry.drafts += inv.grand_total;
+    }
+  }
+
+  for (const exp of expenses) {
+    const entry = getEntry(exp.currency);
+    entry.expenses += Number(exp.amount || 0);
+    entry.gst_credit += Number(exp.gst_amount || 0);
+  }
+
+  for (const entry of map.values()) {
+    entry.net_cashflow =
+      Math.round((entry.collected - entry.expenses) * 100) / 100;
+  }
+
+  overdue.sort((a, b) => b.days_overdue - a.days_overdue);
+  return { byCurrency: Array.from(map.values()), overdue };
 }

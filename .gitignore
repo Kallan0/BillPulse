@@ -37,6 +37,7 @@ yarn-error.log*
 # local fallback ledger & auth data
 .billpulse-data.json
 .billpulse-users.json
+.billpulse-expenses.json
 
 # vercel
 .vercel

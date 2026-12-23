@@ -7,32 +7,50 @@ import { AppShell } from "./AppShell";
 import {
   Currency,
   DashboardResponse,
+  Expense,
+  ExpensesResponse,
   Invoice,
   formatMoney,
+  getDaysOverdue,
+  toINR,
 } from "@/lib/types";
 
 interface AnalyticsClientProps {
   initialInvoices: Invoice[];
+  initialExpenses?: Expense[];
   workspaceName?: string;
   mcpToken?: string;
 }
 
 export function AnalyticsClient({
   initialInvoices,
+  initialExpenses = [],
   workspaceName,
   mcpToken,
 }: AnalyticsClientProps) {
   const [invoices, setInvoices] = useState<Invoice[]>(initialInvoices);
+  const [expenses, setExpenses] = useState<Expense[]>(initialExpenses);
 
   const fetchLatest = useCallback(async () => {
     try {
-      const res = await fetch("/api/invoices", {
-        cache: "no-store",
-        headers: { "x-silent-poll": "1" },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as DashboardResponse;
-      setInvoices(data.invoices);
+      const [invRes, expRes] = await Promise.all([
+        fetch("/api/invoices", {
+          cache: "no-store",
+          headers: { "x-silent-poll": "1" },
+        }),
+        fetch("/api/expenses", {
+          cache: "no-store",
+          headers: { "x-silent-poll": "1" },
+        }),
+      ]);
+      if (invRes.ok) {
+        const invData = (await invRes.json()) as DashboardResponse;
+        setInvoices(invData.invoices);
+      }
+      if (expRes.ok) {
+        const expData = (await expRes.json()) as ExpensesResponse;
+        setExpenses(expData.expenses);
+      }
     } catch {
       // Ignore transient polling errors
     }
@@ -62,12 +80,19 @@ export function AnalyticsClient({
     let claudeCount = 0;
     let manualCount = 0;
     let totalBilledPrimary = 0;
+    let totalCollectedPrimary = 0;
+    let overdueCount = 0;
 
     for (const inv of invoices) {
-      totalBilledPrimary += inv.grand_total;
-      if (inv.status === "PAID") paidCount += 1;
-      else if (inv.status === "SENT") sentCount += 1;
-      else draftCount += 1;
+      const inrTotal = toINR(inv.grand_total, inv.currency);
+      totalBilledPrimary += inrTotal;
+      if (inv.status === "PAID") {
+        paidCount += 1;
+        totalCollectedPrimary += inrTotal;
+      } else if (inv.status === "SENT") {
+        sentCount += 1;
+        if (getDaysOverdue(inv.due_date, inv.status) > 0) overdueCount += 1;
+      } else draftCount += 1;
 
       if (inv.source === "CLAUDE") claudeCount += 1;
       else manualCount += 1;
@@ -88,28 +113,41 @@ export function AnalyticsClient({
       byCurrency.set(inv.currency, cur);
     }
 
+    const totalSpend = expenses.reduce(
+      (s, e) => s + toINR(Number(e.amount || 0), e.currency),
+      0
+    );
+    const totalGstCredit = expenses.reduce(
+      (s, e) => s + toINR(Number(e.gst_amount || 0), e.currency),
+      0
+    );
+    const netCashflow = totalCollectedPrimary - totalSpend;
     const totalCount = invoices.length;
     const collectionRate =
       paidCount + sentCount > 0
         ? Math.round((paidCount / (paidCount + sentCount)) * 100)
         : 0;
     const avgInvoice = totalCount > 0 ? totalBilledPrimary / totalCount : 0;
-    const primaryCurrency: Currency = invoices[0]?.currency ?? "USD";
+    const primaryCurrency: Currency = "INR";
 
     return {
       totalCount,
       paidCount,
       sentCount,
       draftCount,
+      overdueCount,
       claudeCount,
       manualCount,
       collectionRate,
       avgInvoice,
       totalBilledPrimary,
+      totalSpend,
+      totalGstCredit,
+      netCashflow,
       primaryCurrency,
       currencies: Array.from(byCurrency.values()),
     };
-  }, [invoices]);
+  }, [invoices, expenses]);
 
   return (
     <AppShell
@@ -191,13 +229,17 @@ export function AnalyticsClient({
 
               <div className="bg-surface-white p-5 rounded-xl border border-border-subtle shadow-sm">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                  Average Invoice
+                  Net Cash Flow
                 </span>
-                <div className="font-tabular text-[26px] font-medium text-primary mt-2">
-                  {formatMoney(stats.avgInvoice, stats.primaryCurrency)}
+                <div
+                  className={`font-tabular text-[26px] font-medium mt-2 ${
+                    stats.netCashflow >= 0 ? "text-secondary" : "text-error"
+                  }`}
+                >
+                  {formatMoney(stats.netCashflow, stats.primaryCurrency)}
                 </div>
                 <span className="text-[12px] text-on-surface-variant mt-1 block">
-                  Mean gross amount
+                  Expenses: {formatMoney(stats.totalSpend, stats.primaryCurrency)} • Overdue: {stats.overdueCount}
                 </span>
               </div>
 

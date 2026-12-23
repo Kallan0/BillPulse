@@ -9,7 +9,7 @@ import { ConnectClaudeModal } from "./ConnectClaudeModal";
 
 interface AppShellProps {
   children: React.ReactNode;
-  activeNav?: "invoices" | "clients" | "analytics" | "settings";
+  activeNav?: "invoices" | "expenses" | "clients" | "analytics" | "settings";
   workspaceName?: string;
   mcpToken?: string;
 }
@@ -81,6 +81,15 @@ export function AppShell({
                   }`}
               >
                 Invoices
+              </Link>
+              <Link
+                href="/expenses"
+                className={`h-full flex items-center text-[14px] transition-colors ${activeNav === "expenses"
+                  ? "text-primary font-semibold border-b-2 border-primary"
+                  : "text-on-surface-variant hover:text-on-surface"
+                  }`}
+              >
+                Expenses
               </Link>
               <Link
                 href="/clients"

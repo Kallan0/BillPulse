@@ -57,6 +57,9 @@ export function InvoiceEditorClient({
   const [taxPercent, setTaxPercent] = useState<number>(
     initialInvoice.tax_percent
   );
+  const [tdsPercent, setTdsPercent] = useState<number>(
+    initialInvoice.tds_percent ?? 0
+  );
   const [status, setStatus] = useState<InvoiceStatus>(initialInvoice.status);
   const [dueDate, setDueDate] = useState<string>(
     initialInvoice.due_date ?? ""
@@ -91,8 +94,8 @@ export function InvoiceEditorClient({
   const [deleting, setDeleting] = useState(false);
 
   const totals = useMemo(
-    () => computeInvoiceTotals(items, taxPercent),
-    [items, taxPercent]
+    () => computeInvoiceTotals(items, taxPercent, tdsPercent),
+    [items, taxPercent, tdsPercent]
   );
 
   const handleAddItem = () => {
@@ -171,6 +174,7 @@ export function InvoiceEditorClient({
           client_email: clientEmail.trim() || null,
           currency,
           tax_percent: Number(taxPercent) || 0,
+          tds_percent: Number(tdsPercent) || 0,
           status: nextStatus ?? status,
           due_date: dueDate || null,
           notes: notes || null,
@@ -481,17 +485,40 @@ export function InvoiceEditorClient({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-on-surface-variant mb-1">
-                  Payment Link (Optional)
-                </label>
-                <input
-                  type="url"
-                  value={paymentLink}
-                  onChange={(e) => setPaymentLink(e.target.value)}
-                  placeholder="https://buy.stripe.com/..."
-                  className="w-full h-9 px-3 bg-surface-container-low rounded text-on-surface font-tabular text-[12px] focus:outline-none focus:bg-surface-white focus:ring-1 focus:ring-primary"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-on-surface-variant mb-1">
+                    TDS Deduction (%)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={tdsPercent}
+                      onChange={(e) =>
+                        setTdsPercent(Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-full h-9 pl-3 pr-7 bg-surface-container-low rounded text-on-surface font-tabular text-[12px] focus:outline-none focus:bg-surface-white focus:ring-1 focus:ring-primary"
+                    />
+                    <span className="absolute right-3 top-2 text-outline text-[11px] font-semibold">
+                      %
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-on-surface-variant mb-1">
+                    Payment Link (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={paymentLink}
+                    onChange={(e) => setPaymentLink(e.target.value)}
+                    placeholder="https://buy.stripe.com/..."
+                    className="w-full h-9 px-3 bg-surface-container-low rounded text-on-surface font-tabular text-[12px] focus:outline-none focus:bg-surface-white focus:ring-1 focus:ring-primary"
+                  />
+                </div>
               </div>
             </div>
 
@@ -758,6 +785,22 @@ export function InvoiceEditorClient({
                         {formatMoney(totals.grand_total, currency)}
                       </span>
                     </div>
+                    {tdsPercent > 0 && (
+                      <>
+                        <div className="w-56 flex justify-between items-center text-[12px] text-on-surface-variant">
+                          <span>TDS ({tdsPercent}%)</span>
+                          <span className="font-tabular text-error">
+                            -{formatMoney(totals.tds_amount, currency)}
+                          </span>
+                        </div>
+                        <div className="w-56 flex justify-between items-center text-[12px] font-semibold text-secondary">
+                          <span>Net Receivable</span>
+                          <span className="font-tabular">
+                            {formatMoney(totals.net_receivable, currency)}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {notes && (

@@ -27,6 +27,7 @@ export default async function PublicInvoicePage({
         client_email: invoice.client_email,
         currency: invoice.currency,
         tax_percent: invoice.tax_percent,
+        tds_percent: invoice.tds_percent ?? 0,
         status: invoice.status,
         due_date: invoice.due_date,
         notes: invoice.notes,
@@ -35,7 +36,9 @@ export default async function PublicInvoicePage({
         items: invoice.items,
         subtotal: invoice.subtotal,
         tax_amount: invoice.tax_amount,
+        tds_amount: invoice.tds_amount,
         grand_total: invoice.grand_total,
+        net_receivable: invoice.net_receivable,
       }}
     />
   );

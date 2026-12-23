@@ -22,15 +22,20 @@ import { ConnectClaudeModal } from "./ConnectClaudeModal";
 import {
   DashboardKPIs,
   DashboardResponse,
+  Expense,
+  ExpensesResponse,
   Invoice,
   InvoiceStatus,
   formatDisplayDate,
   formatMoney,
+  getDaysOverdue,
   getInitials,
+  toINR,
 } from "@/lib/types";
 
 interface DashboardClientProps {
   initialData: DashboardResponse;
+  initialExpenses?: Expense[];
   workspaceName?: string;
   mcpToken?: string;
 }
@@ -38,16 +43,18 @@ interface DashboardClientProps {
 type FilterTab = "ALL" | InvoiceStatus;
 
 const SAMPLE_PROMPT =
-  "Draft an invoice for Acme Studio for $4,500 UI/UX sprint and $1,500 frontend handoff, due next Friday.";
+  "Draft an invoice for Acme Studio for ₹45,000 UI/UX sprint and ₹15,000 frontend handoff, due next Friday.";
 
 export function DashboardClient({
   initialData,
+  initialExpenses = [],
   workspaceName = "Workspace",
   mcpToken,
 }: DashboardClientProps) {
   const router = useRouter();
   const [invoices, setInvoices] = useState<Invoice[]>(initialData.invoices);
   const [kpis, setKpis] = useState<DashboardKPIs>(initialData.kpis);
+  const [expenses, setExpenses] = useState<Expense[]>(initialExpenses);
   const [activeTab, setActiveTab] = useState<FilterTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
@@ -56,14 +63,25 @@ export function DashboardClient({
 
   const fetchLatest = useCallback(async () => {
     try {
-      const res = await fetch("/api/invoices", {
-        cache: "no-store",
-        headers: { "x-silent-poll": "1" },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as DashboardResponse;
-      setInvoices(data.invoices);
-      setKpis(data.kpis);
+      const [invRes, expRes] = await Promise.all([
+        fetch("/api/invoices", {
+          cache: "no-store",
+          headers: { "x-silent-poll": "1" },
+        }),
+        fetch("/api/expenses", {
+          cache: "no-store",
+          headers: { "x-silent-poll": "1" },
+        }),
+      ]);
+      if (invRes.ok) {
+        const data = (await invRes.json()) as DashboardResponse;
+        setInvoices(data.invoices);
+        setKpis(data.kpis);
+      }
+      if (expRes.ok) {
+        const expData = (await expRes.json()) as ExpensesResponse;
+        setExpenses(expData.expenses);
+      }
     } catch {
       // Ignore transient polling errors
     }
@@ -146,7 +164,103 @@ export function DashboardClient({
     URL.revokeObjectURL(url);
   };
 
-  const primaryCurrency = kpis.primary_currency || "USD";
+  const analystData = useMemo(() => {
+    const aging = {
+      current: { label: "Current", amount: 0, count: 0, color: "bg-secondary" },
+      d15: { label: "1–15d Overdue", amount: 0, count: 0, color: "bg-warm-amber" },
+      d30: { label: "16–30d Overdue", amount: 0, count: 0, color: "bg-orange-500" },
+      d30plus: { label: "30+d Overdue", amount: 0, count: 0, color: "bg-error" },
+    };
+    let totalSentAging = 0;
+
+    for (const inv of invoices) {
+      if (inv.status !== "SENT") continue;
+      const inr = toINR(inv.grand_total, inv.currency);
+      totalSentAging += inr;
+      const days = getDaysOverdue(inv.due_date, inv.status);
+      if (days <= 0) {
+        aging.current.amount += inr;
+        aging.current.count += 1;
+      } else if (days <= 15) {
+        aging.d15.amount += inr;
+        aging.d15.count += 1;
+      } else if (days <= 30) {
+        aging.d30.amount += inr;
+        aging.d30.count += 1;
+      } else {
+        aging.d30plus.amount += inr;
+        aging.d30plus.count += 1;
+      }
+    }
+
+    const now = new Date();
+    const months: Array<{
+      key: string;
+      label: string;
+      inflow: number;
+      outflow: number;
+    }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const label = d.toLocaleDateString("en-US", { month: "short" });
+      months.push({ key, label, inflow: 0, outflow: 0 });
+    }
+    const monthMap = new Map(months.map((m) => [m.key, m]));
+
+    for (const inv of invoices) {
+      if (inv.status !== "PAID") continue;
+      const key = inv.created_at.slice(0, 7);
+      const bucket = monthMap.get(key);
+      if (bucket) bucket.inflow += toINR(inv.grand_total, inv.currency);
+    }
+    for (const exp of expenses) {
+      const key = (exp.expense_date || exp.created_at).slice(0, 7);
+      const bucket = monthMap.get(key);
+      if (bucket) bucket.outflow += toINR(Number(exp.amount || 0), exp.currency);
+    }
+    const maxCashBar = Math.max(
+      1,
+      ...months.map((m) => Math.max(m.inflow, m.outflow))
+    );
+    const totalExpenses = expenses.reduce(
+      (s, e) => s + toINR(Number(e.amount || 0), e.currency),
+      0
+    );
+
+    const clientMap = new Map<string, { name: string; total: number; pending: number }>();
+    let grandTotalAll = 0;
+    for (const inv of invoices) {
+      const inr = toINR(inv.grand_total, inv.currency);
+      grandTotalAll += inr;
+      const existing = clientMap.get(inv.client_name) ?? {
+        name: inv.client_name,
+        total: 0,
+        pending: 0,
+      };
+      existing.total += inr;
+      if (inv.status === "SENT") existing.pending += inr;
+      clientMap.set(inv.client_name, existing);
+    }
+    const topClients = Array.from(clientMap.values())
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 4)
+      .map((c) => ({
+        ...c,
+        share: grandTotalAll > 0 ? Math.round((c.total / grandTotalAll) * 100) : 0,
+      }));
+
+    return {
+      agingBuckets: Object.values(aging),
+      totalSentAging,
+      months,
+      maxCashBar,
+      netCashflow: kpis.total_paid - totalExpenses,
+      topClients,
+    };
+  }, [invoices, expenses, kpis.total_paid]);
+
+  const primaryCurrency = kpis.primary_currency || "INR";
 
   return (
     <AppShell
@@ -585,255 +699,384 @@ export function DashboardClient({
             </div>
           </div>
         ) : (
-          /* Operational Table Container */
-          <div className="bg-surface-white rounded-xl border border-border-subtle shadow-sm overflow-hidden flex flex-col">
-            {/* Filter Tabs & Search Bar */}
-            <div className="p-4 sm:p-6 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 border-b border-border-subtle">
-              <div className="flex items-center p-1 bg-surface-container-low rounded-lg self-start overflow-x-auto max-w-full">
-                {(
-                  [
-                    { key: "ALL", label: "All", count: kpis.all_count },
-                    { key: "DRAFT", label: "Drafts", count: kpis.draft_count },
-                    { key: "SENT", label: "Sent", count: kpis.sent_count },
-                    { key: "PAID", label: "Paid", count: kpis.paid_count },
-                  ] as const
-                ).map((tab) => {
-                  const active = activeTab === tab.key;
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => setActiveTab(tab.key)}
-                      className={`px-3.5 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap transition-all cursor-pointer ${active
-                        ? "bg-surface-white text-primary shadow-sm"
-                        : "text-on-surface-variant hover:text-primary"
-                        }`}
-                    >
-                      {tab.label}{" "}
-                      <span className="ml-1 text-outline font-tabular text-[12px]">
-                        {tab.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="flex flex-col gap-6">
+            {/* Analyst Financial Intelligence Strip */}
+            <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* 1. A/R Aging Buckets */}
+              <div className="bg-surface-white rounded-xl border border-border-subtle shadow-sm p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                    A/R Aging Schedule
+                  </span>
+                  <span className="font-tabular text-[12px] font-semibold text-primary">
+                    {formatMoney(analystData.totalSentAging, primaryCurrency)}
+                  </span>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 sm:w-72">
-                  <Search className="w-3.5 h-3.5 text-outline absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search invoice # or client..."
-                    className="w-full h-9 pl-9 pr-8 rounded bg-surface-container-low focus:bg-surface-white text-[12px] text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary transition-all"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="Clear search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-outline hover:text-primary cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Table or No Search Results */}
-            {filteredInvoices.length === 0 ? (
-              <div className="py-16 px-6 flex flex-col items-center text-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-surface-container-low flex items-center justify-center">
-                  <SearchX className="w-5 h-5 text-outline" />
-                </div>
-                <div className="flex flex-col gap-1 max-w-md">
-                  <h3 className="text-[16px] font-semibold text-primary">
-                    No invoices match your search
-                  </h3>
-                  <p className="text-[13px] text-on-surface-variant">
-                    No ledger entries found
-                    {searchQuery ? ` matching “${searchQuery}”` : ""} in the{" "}
-                    {activeTab === "ALL" ? "workspace" : activeTab.toLowerCase()}{" "}
-                    view.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setActiveTab("ALL");
-                    }}
-                    className="px-3.5 py-2 rounded bg-surface-white border border-border-subtle text-[12px] font-medium text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
-                  >
-                    Clear Filters &amp; Query
-                  </button>
-                  {searchQuery.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => handleCreateInvoice(searchQuery.trim())}
-                      className="px-3.5 py-2 rounded bg-primary text-on-primary text-[12px] font-medium hover:bg-primary-container transition-colors cursor-pointer"
-                    >
-                      + Create {searchQuery.trim()} Invoice
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="w-full overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-surface-container-low/60 border-b border-border-subtle">
-                      <th className="py-3 px-4 sm:px-6 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                        Invoice #
-                      </th>
-                      <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                        Client
-                      </th>
-                      <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline hidden md:table-cell">
-                        Issue Date
-                      </th>
-                      <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                        Due Date
-                      </th>
-                      <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline text-right">
-                        Amount
-                      </th>
-                      <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
-                        Status
-                      </th>
-                      <th className="py-3 px-4 sm:px-6 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline text-right">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-subtle">
-                    {filteredInvoices.map((inv) => {
-                      const isCopied = copiedSlug === inv.slug;
+                <div className="w-full h-2.5 rounded-full bg-surface-container-low overflow-hidden flex">
+                  {analystData.totalSentAging > 0 ? (
+                    analystData.agingBuckets.map((b) => {
+                      const pct = (b.amount / analystData.totalSentAging) * 100;
+                      if (pct <= 0) return null;
                       return (
-                        <tr
-                          key={inv.id}
-                          className="hover:bg-surface-container-low/40 transition-colors group"
-                        >
-                          <td className="py-3.5 px-4 sm:px-6 font-tabular text-[14px] font-medium text-primary">
-                            <Link
-                              href={`/invoices/${inv.id}`}
-                              className="hover:underline"
-                            >
-                              {inv.invoice_number}
-                            </Link>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-7 h-7 rounded-full bg-surface-container flex items-center justify-center text-[11px] font-semibold text-on-surface shrink-0">
-                                {getInitials(inv.client_name)}
-                              </div>
-                              <span className="text-[14px] font-medium text-on-surface">
-                                {inv.client_name}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-tabular text-[12px] text-on-surface-variant hidden md:table-cell">
-                            {formatDisplayDate(inv.created_at)}
-                          </td>
-                          <td className="py-3.5 px-4 font-tabular text-[12px] text-on-surface-variant">
-                            {formatDisplayDate(inv.due_date)}
-                          </td>
-                          <td className="py-3.5 px-4 font-tabular text-[14px] font-medium text-primary text-right">
-                            {formatMoney(inv.grand_total, inv.currency)}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {inv.status === "DRAFT" && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-on-surface-variant bg-surface-container text-[11px] font-semibold">
-                                  Draft
-                                </span>
-                              )}
-                              {inv.status === "SENT" && (
-                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200/70 text-[11px] font-semibold text-amber-700">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
-                                  Sent
-                                </span>
-                              )}
-                              {inv.status === "PAID" && (
-                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-secondary-container/40 text-on-secondary-container text-[11px] font-semibold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-                                  Paid
-                                </span>
-                              )}
-                              {inv.source === "CLAUDE" && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-low text-primary text-[11px] font-medium">
-                                  <Sparkles className="w-3 h-3 text-secondary" />
-                                  Via Claude
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 sm:px-6 text-right">
-                            <div className="flex items-center justify-end gap-2">
+                        <div
+                          key={b.label}
+                          className={`${b.color} h-full`}
+                          style={{ width: `${pct}%` }}
+                          title={`${b.label}: ${formatMoney(b.amount, primaryCurrency)}`}
+                        />
+                      );
+                    })
+                  ) : (
+                    <div className="w-full h-full bg-surface-container" />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  {analystData.agingBuckets.map((b) => (
+                    <div
+                      key={b.label}
+                      className="flex items-center justify-between text-[12px] bg-canvas-bg px-2.5 py-1.5 rounded border border-border-subtle/70"
+                    >
+                      <span className="flex items-center gap-1.5 text-on-surface-variant truncate">
+                        <span className={`w-2 h-2 rounded-full ${b.color} shrink-0`} />
+                        <span className="truncate">{b.label}</span>
+                      </span>
+                      <span className="font-tabular font-medium text-primary ml-1">
+                        {formatMoney(b.amount, primaryCurrency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 2. 6-Month Cash Flow (Collected vs Expenses) */}
+              <div className="bg-surface-white rounded-xl border border-border-subtle shadow-sm p-5 flex flex-col justify-between gap-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                    Cash Flow (6M)
+                  </span>
+                  <span
+                    className={`font-tabular text-[12px] font-semibold ${analystData.netCashflow >= 0 ? "text-secondary" : "text-error"
+                      }`}
+                  >
+                    Net {formatMoney(analystData.netCashflow, primaryCurrency)}
+                  </span>
+                </div>
+
+                <div className="h-28 flex items-end justify-between gap-2 pt-2">
+                  {analystData.months.map((m) => {
+                    const inH = Math.round((m.inflow / analystData.maxCashBar) * 100);
+                    const outH = Math.round((m.outflow / analystData.maxCashBar) * 100);
+                    return (
+                      <div
+                        key={m.key}
+                        className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end"
+                      >
+                        <div className="w-full flex items-end justify-center gap-1 h-20">
+                          <div
+                            className="w-2.5 rounded-t bg-secondary transition-all"
+                            style={{ height: `${Math.max(inH, m.inflow > 0 ? 8 : 2)}%` }}
+                            title={`Inflow: ${formatMoney(m.inflow, primaryCurrency)}`}
+                          />
+                          <div
+                            className="w-2.5 rounded-t bg-primary-container/70 transition-all"
+                            style={{ height: `${Math.max(outH, m.outflow > 0 ? 8 : 2)}%` }}
+                            title={`Outflow: ${formatMoney(m.outflow, primaryCurrency)}`}
+                          />
+                        </div>
+                        <span className="font-tabular text-[10px] text-outline">
+                          {m.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-on-surface-variant border-t border-border-subtle pt-2">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-secondary" />
+                    Collected
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-xs bg-primary-container/70" />
+                    Expenses
+                  </span>
+                </div>
+              </div>
+
+              {/* 3. Top Clients / Concentration Risk */}
+              <div className="bg-surface-white rounded-xl border border-border-subtle shadow-sm p-5 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                    Client Concentration
+                  </span>
+                  <Link
+                    href="/clients"
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    All clients →
+                  </Link>
+                </div>
+
+                <div className="space-y-2.5">
+                  {analystData.topClients.map((c) => (
+                    <div key={c.name} className="space-y-1">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="font-medium text-on-surface truncate pr-2">
+                          {c.name}
+                        </span>
+                        <span className="font-tabular text-on-surface-variant shrink-0">
+                          {formatMoney(c.total, primaryCurrency)}{" "}
+                          <span className="text-outline">({c.share}%)</span>
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-surface-container-low overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary"
+                          style={{ width: `${c.share}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* Operational Table Container */}
+            <div className="bg-surface-white rounded-xl border border-border-subtle shadow-sm overflow-hidden flex flex-col">
+              {/* Filter Tabs & Search Bar */}
+              <div className="p-4 sm:p-6 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 border-b border-border-subtle">
+                <div className="flex items-center p-1 bg-surface-container-low rounded-lg self-start overflow-x-auto max-w-full">
+                  {(
+                    [
+                      { key: "ALL", label: "All", count: kpis.all_count },
+                      { key: "DRAFT", label: "Drafts", count: kpis.draft_count },
+                      { key: "SENT", label: "Sent", count: kpis.sent_count },
+                      { key: "PAID", label: "Paid", count: kpis.paid_count },
+                    ] as const
+                  ).map((tab) => {
+                    const active = activeTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setActiveTab(tab.key)}
+                        className={`px-3.5 py-1.5 rounded-md text-[12px] font-medium whitespace-nowrap transition-all cursor-pointer ${active
+                          ? "bg-surface-white text-primary shadow-sm"
+                          : "text-on-surface-variant hover:text-primary"
+                          }`}
+                      >
+                        {tab.label}{" "}
+                        <span className="ml-1 text-outline font-tabular text-[12px]">
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:w-72">
+                    <Search className="w-3.5 h-3.5 text-outline absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search invoice # or client..."
+                      className="w-full h-9 pl-9 pr-8 rounded bg-surface-container-low focus:bg-surface-white text-[12px] text-on-surface placeholder:text-outline focus:outline-none focus:ring-1 focus:ring-primary transition-all"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-outline hover:text-primary cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Table or No Search Results */}
+              {filteredInvoices.length === 0 ? (
+                <div className="py-16 px-6 flex flex-col items-center text-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-surface-container-low flex items-center justify-center">
+                    <SearchX className="w-5 h-5 text-outline" />
+                  </div>
+                  <div className="flex flex-col gap-1 max-w-md">
+                    <h3 className="text-[16px] font-semibold text-primary">
+                      No invoices match your search
+                    </h3>
+                    <p className="text-[13px] text-on-surface-variant">
+                      No ledger entries found
+                      {searchQuery ? ` matching “${searchQuery}”` : ""} in the{" "}
+                      {activeTab === "ALL" ? "workspace" : activeTab.toLowerCase()}{" "}
+                      view.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setActiveTab("ALL");
+                      }}
+                      className="px-3.5 py-2 rounded bg-surface-white border border-border-subtle text-[12px] font-medium text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
+                    >
+                      Clear Filters &amp; Query
+                    </button>
+                    {searchQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => handleCreateInvoice(searchQuery.trim())}
+                        className="px-3.5 py-2 rounded bg-primary text-on-primary text-[12px] font-medium hover:bg-primary-container transition-colors cursor-pointer"
+                      >
+                        + Create {searchQuery.trim()} Invoice
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-surface-container-low/60 border-b border-border-subtle">
+                        <th className="py-3 px-4 sm:px-6 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                          Invoice #
+                        </th>
+                        <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                          Client
+                        </th>
+                        <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline hidden md:table-cell">
+                          Issue Date
+                        </th>
+                        <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                          Due Date
+                        </th>
+                        <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline text-right">
+                          Amount
+                        </th>
+                        <th className="py-3 px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline">
+                          Status
+                        </th>
+                        <th className="py-3 px-4 sm:px-6 text-[11px] font-semibold uppercase tracking-[0.06em] text-outline text-right">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-subtle">
+                      {filteredInvoices.map((inv) => {
+                        const isCopied = copiedSlug === inv.slug;
+                        return (
+                          <tr
+                            key={inv.id}
+                            className="hover:bg-surface-container-low/40 transition-colors group"
+                          >
+                            <td className="py-3.5 px-4 sm:px-6 font-tabular text-[14px] font-medium text-primary">
                               <Link
                                 href={`/invoices/${inv.id}`}
-                                className="text-[12px] font-medium text-primary hover:underline"
+                                className="hover:underline"
                               >
-                                {inv.status === "DRAFT" ? "Edit" : "Open"}
+                                {inv.invoice_number}
                               </Link>
-                              <span className="text-outline-variant text-[11px]">
-                                •
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyPublicLink(inv)}
-                                className="text-[12px] font-medium text-on-surface-variant hover:text-primary cursor-pointer"
-                              >
-                                {isCopied ? "Copied!" : "Copy Link"}
-                              </button>
-                              <span className="text-outline-variant text-[11px]">
-                                •
-                              </span>
-                              <Link
-                                href={`/i/${inv.slug}?token=${encodeURIComponent(inv.access_token)}`}
-                                target="_blank"
-                                className="text-[12px] font-medium text-on-surface-variant hover:text-primary"
-                              >
-                                View
-                              </Link>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-full bg-surface-container flex items-center justify-center text-[11px] font-semibold text-on-surface shrink-0">
+                                  {getInitials(inv.client_name)}
+                                </div>
+                                <span className="text-[14px] font-medium text-on-surface">
+                                  {inv.client_name}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-tabular text-[12px] text-on-surface-variant hidden md:table-cell">
+                              {formatDisplayDate(inv.created_at)}
+                            </td>
+                            <td className="py-3.5 px-4 font-tabular text-[12px] text-on-surface-variant">
+                              {formatDisplayDate(inv.due_date)}
+                            </td>
+                            <td className="py-3.5 px-4 font-tabular text-[14px] font-medium text-primary text-right">
+                              {formatMoney(inv.grand_total, inv.currency)}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {inv.status === "DRAFT" && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-on-surface-variant bg-surface-container text-[11px] font-semibold">
+                                    Draft
+                                  </span>
+                                )}
+                                {inv.status === "SENT" && (
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200/70 text-[11px] font-semibold text-amber-700">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-warm-amber" />
+                                    Sent
+                                  </span>
+                                )}
+                                {inv.status === "PAID" && (
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-secondary-container/40 text-on-secondary-container text-[11px] font-semibold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
+                                    Paid
+                                  </span>
+                                )}
+                                {inv.source === "CLAUDE" && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-low text-primary text-[11px] font-medium">
+                                    <Sparkles className="w-3 h-3 text-secondary" />
+                                    Via Claude
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 sm:px-6 text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Link
+                                  href={`/invoices/${inv.id}`}
+                                  className="text-[12px] font-medium text-primary hover:underline"
+                                >
+                                  {inv.status === "DRAFT" ? "Edit" : "Open"}
+                                </Link>
+                                <span className="text-outline-variant text-[11px]">
+                                  •
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyPublicLink(inv)}
+                                  className="text-[12px] font-medium text-on-surface-variant hover:text-primary cursor-pointer"
+                                >
+                                  {isCopied ? "Copied!" : "Copy Link"}
+                                </button>
+                                <span className="text-outline-variant text-[11px]">
+                                  •
+                                </span>
+                                <Link
+                                  href={`/i/${inv.slug}?token=${encodeURIComponent(inv.access_token)}`}
+                                  target="_blank"
+                                  className="text-[12px] font-medium text-on-surface-variant hover:text-primary"
+                                >
+                                  View
+                                </Link>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
-            <div className="px-4 sm:px-6 py-3 border-t border-border-subtle flex items-center justify-between text-[12px] text-outline">
-              <span>
-                Showing {filteredInvoices.length} of {invoices.length} invoices
-              </span>
-              <span className="font-tabular">Live Sync: 4s</span>
+              <div className="px-4 sm:px-6 py-3 border-t border-border-subtle flex items-center justify-between text-[12px] text-outline">
+                <span>
+                  Showing {filteredInvoices.length} of {invoices.length} invoices
+                </span>
+                <span className="font-tabular">Live Sync: 4s</span>
+              </div>
             </div>
           </div>
         )}
 
-        {/* Bottom Live Sync Strip */}
-        <div className="bg-surface-white rounded-xl border border-border-subtle px-4 sm:px-6 py-3 flex items-center justify-between text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-secondary" />
-            <span className="font-medium text-on-surface">
-              Live sync active
-            </span>
-            <span className="text-outline">•</span>
-            <span className="text-on-surface-variant">
-              Invoices automatically appear when created via Claude MCP
-            </span>
-          </div>
-          <span className="hidden sm:inline font-tabular text-outline text-[11px]">
-            /api/mcp
-          </span>
-        </div>
       </div>
 
       <ConnectClaudeModal

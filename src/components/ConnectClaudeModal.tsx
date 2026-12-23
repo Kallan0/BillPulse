@@ -11,7 +11,7 @@ interface ConnectClaudeModalProps {
 }
 
 const SAMPLE_PROMPT =
-  "Draft an invoice for Acme Studio for $4,500 UI/UX sprint and $1,500 frontend handoff, due next Friday.";
+  "Draft an invoice for Acme Studio for ₹45,000 UI/UX sprint and ₹15,000 frontend handoff, due next Friday.";
 
 const emptySubscribe = () => () => {};
 

@@ -61,11 +61,31 @@ alter table invoices add column if not exists source text default 'MANUAL';
 alter table invoices add column if not exists created_at timestamptz default now();
 alter table invoices add column if not exists updated_at timestamptz default now();
 
+alter table invoices add column if not exists tds_percent numeric default 0;
+alter table invoices add column if not exists client_gstin text;
+
 alter table invoice_items add column if not exists invoice_id uuid references invoices(id) on delete cascade;
 alter table invoice_items add column if not exists description text;
 alter table invoice_items add column if not exists quantity numeric default 1;
 alter table invoice_items add column if not exists unit_price numeric default 0;
 alter table invoice_items add column if not exists sort_order int default 0;
+
+-- 3. Expenses Table (Personal CA)
+create table if not exists expenses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  vendor text not null,
+  description text,
+  amount numeric not null default 0,
+  gst_amount numeric not null default 0,
+  currency text not null default 'INR',
+  category text not null default 'Operations',
+  expense_date date not null default current_date,
+  source text not null default 'MANUAL' check (source in ('MANUAL', 'CLAUDE')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_expenses_user_id on expenses(user_id);
 
 -- Refresh PostgREST schema cache
 notify pgrst, 'reload schema';
